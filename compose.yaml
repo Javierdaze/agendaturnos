@@ -1,0 +1,16 @@
+services:
+  agendaturnos:
+    # Construye la imagen desde el Dockerfile de esta carpeta
+    build: .
+    # Nombre fijo para usar docker logs agendaturnos y docker stats agendaturnos
+    container_name: agendaturnos
+    # El portal se publica en http://localhost:8080
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+    # Comprueba que la ruta de verificación responda
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/verificacion.html"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

@@ -1,0 +1,132 @@
+
+# Pipeline CI/CD de AgendaTurnos
+# Flujo: cambio de código -> build -> test -> deploy (simulado)
+
+name: CI/CD AgendaTurnos
+
+# DISPARADORES
+# - push: solo cuando se sube código a la rama main
+# - pull_request: cuando se abre o actualiza un pull request
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+# Permisos mínimos: el workflow solo necesita leer el repositorio
+permissions:
+  contents: read
+
+jobs:
+
+
+  # JOB 1: BUILD
+  # Valida la configuración y construye la imagen Docker.
+  # Si falla, los jobs siguientes no se ejecutan.
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      # Descarga el código del repositorio en el runner
+      - name: Descargar código (checkout)
+        uses: actions/checkout@v4
+
+      # Valida la sintaxis de compose.yaml
+      - name: Validar compose.yaml
+        run: docker compose config
+
+      # Construye la imagen etiquetada con el commit que disparó el workflow
+      - name: Construir imagen Docker
+        run: docker build --tag agendaturnos:${{ github.sha }} .
+
+
+  # JOB 2: TEST
+  # needs: build -> solo se ejecuta si el job build terminó bien.
+  # Comprueba el contenido del portal y la ruta verificacion.html.
+
+  test:
+    name: Test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código (checkout)
+        uses: actions/checkout@v4
+
+      # grep -q falla (y detiene el job) si el texto no existe en el archivo
+      - name: Comprobar contenido de index.html
+        run: |
+          grep -q "AgendaTurnos" src/index.html
+          grep -q "Especialidades" src/index.html
+          grep -q "Horarios disponibles" src/index.html
+          grep -q "<form" src/index.html
+          grep -q "Estado del servicio" src/index.html
+
+      - name: Comprobar contenido de verificacion.html
+        run: grep -q "servicio operativo" src/verificacion.html
+
+      # Levanta el servicio para probarlo por HTTP
+      - name: Levantar servicio con Docker Compose
+        run: docker compose up -d --build
+
+      # curl --fail devuelve error si la respuesta no es exitosa (por ejemplo 404)
+      # --retry espera a que Nginx termine de iniciar
+      - name: Probar ruta verificacion.html
+        run: |
+          curl --fail --silent --retry 10 --retry-delay 2 --retry-connrefused \
+            http://localhost:8080/verificacion.html | grep "servicio operativo"
+
+      - name: Probar página principal
+        run: curl --fail --silent http://localhost:8080/ | grep "AgendaTurnos"
+
+      # if: always() -> se ejecuta incluso si un paso anterior falló
+      - name: Mostrar logs del contenedor
+        if: always()
+        run: docker logs agendaturnos
+
+      - name: Detener contenedores
+        if: always()
+        run: docker compose down
+
+  # JOB 3: DEPLOY (despliegue simulado en desarrollo)
+  # needs: test -> depende de que las pruebas hayan pasado.
+  # if -> solo se ejecuta en un push a main (no en pull requests).
+  # No se publica nada en servidores externos.
+
+  deploy:
+    name: Deploy simulado
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - name: Descargar código (checkout)
+        uses: actions/checkout@v4
+
+      - name: Levantar servicio con Docker Compose
+        run: docker compose up -d --build
+
+      # Espera hasta 60 segundos a que el healthcheck marque el contenedor como healthy
+      - name: Esperar estado healthy
+        run: |
+          for intento in $(seq 1 12); do
+            estado=$(docker inspect --format '{{.State.Health.Status}}' agendaturnos)
+            echo "Intento $intento: $estado"
+            if [ "$estado" = "healthy" ]; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+
+      - name: Mostrar estado de los servicios
+        run: docker compose ps
+
+      - name: Consultar ruta de verificación
+        run: curl --fail --silent http://localhost:8080/verificacion.html
+
+      - name: Mostrar logs del contenedor
+        if: always()
+        run: docker logs agendaturnos
+
+      # Finaliza limpiamente los contenedores
+      - name: Detener contenedores
+        if: always()
+        run: docker compose down
