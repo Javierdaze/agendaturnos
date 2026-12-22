@@ -43,7 +43,6 @@ jobs:
   # JOB 2: TEST
   # needs: build -> solo se ejecuta si el job build terminó bien.
   # Comprueba el contenido del portal y la ruta verificacion.html.
-
   test:
     name: Test
     needs: build
@@ -72,11 +71,13 @@ jobs:
       # --retry espera a que Nginx termine de iniciar
       - name: Probar ruta verificacion.html
         run: |
-          curl --fail --silent --retry 10 --retry-delay 2 --retry-connrefused \
+          curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused --retry-all-errors \
             http://localhost:8080/verificacion.html | grep "servicio operativo"
 
       - name: Probar página principal
-        run: curl --fail --silent http://localhost:8080/ | grep "AgendaTurnos"
+        run: |
+          curl --fail --silent --show-error --retry 10 --retry-delay 2 --retry-connrefused --retry-all-errors \
+            http://localhost:8080/ | grep "AgendaTurnos"
 
       # if: always() -> se ejecuta incluso si un paso anterior falló
       - name: Mostrar logs del contenedor
@@ -91,7 +92,6 @@ jobs:
   # needs: test -> depende de que las pruebas hayan pasado.
   # if -> solo se ejecuta en un push a main (no en pull requests).
   # No se publica nada en servidores externos.
-
   deploy:
     name: Deploy simulado
     needs: test
